@@ -1,0 +1,739 @@
+const STORE_KEY = "serveSmartMvpV2";
+
+const CUSTOMER_NAMES = [
+  "Aarav Mehta",
+  "Isha Kapoor",
+  "Rohan Sen",
+  "Maya Reddy",
+  "Kabir Das",
+  "Neha Iyer",
+  "Arjun Nair",
+  "Sana Khan",
+  "Vikram Rao",
+  "Priya Sharma",
+  "Nitin Gupta",
+  "Farah Ali",
+  "Dev Malhotra",
+  "Ananya Bose",
+  "Karan Singh",
+  "Ritika Jain",
+];
+
+const FEEDBACK_POOL = [
+  "Service was quick and polite.",
+  "Food came a bit late but waiter handled it well.",
+  "Excellent behavior and table support.",
+  "Could improve coordination during rush hour.",
+  "Very clean service and clear billing.",
+  "Waiter explained menu nicely.",
+  "Good overall experience.",
+  "Speed was average, but staff was helpful.",
+  "Great attention to detail.",
+  "Would prefer faster refill service.",
+];
+
+const WAITER_NAMES = ["Rahul", "Sneha", "Imran", "Pooja"];
+
+let state = loadState();
+let currentUser = null;
+let activeTab = "tables";
+
+const el = {
+  authView: document.getElementById("auth-view"),
+  appView: document.getElementById("app-view"),
+  userSelect: document.getElementById("user-select"),
+  loginBtn: document.getElementById("login-btn"),
+  logoutBtn: document.getElementById("logout-btn"),
+  userInfo: document.getElementById("user-info"),
+  tabs: document.querySelectorAll(".tab"),
+  panels: {
+    tables: document.getElementById("tab-tables"),
+    orders: document.getElementById("tab-orders"),
+    kitchen: document.getElementById("tab-kitchen"),
+    billing: document.getElementById("tab-billing"),
+    analytics: document.getElementById("tab-analytics"),
+  },
+};
+
+init();
+
+function init() {
+  populateUserSelect();
+  bindEvents();
+  render();
+}
+
+function randInt(min, max) {
+  return Math.floor(Math.random() * (max - min + 1)) + min;
+}
+
+function randomPick(list) {
+  return list[randInt(0, list.length - 1)];
+}
+
+function buildUsers() {
+  return [
+    { id: 1, name: "Admin", role: "admin" },
+    ...WAITER_NAMES.map((name, i) => ({ id: i + 2, name: `${name} (Waiter)`, role: "waiter" })),
+  ];
+}
+
+function buildTables() {
+  return Array.from({ length: 10 }).map((_, i) => {
+    let status = "Available";
+    if (i < 4) status = "Occupied";
+    if (i === 4 || i === 5) status = "Reserved";
+    if (i === 6) status = "Cleaning";
+
+    return {
+      id: i + 1,
+      number: i + 1,
+      capacity: i < 5 ? 2 : 4,
+      status,
+      assignedWaiterId: null,
+    };
+  });
+}
+
+function buildMenuItems() {
+  return [
+    { id: 1, name: "Paneer Butter Masala", price: 260 },
+    { id: 2, name: "Veg Biryani", price: 220 },
+    { id: 3, name: "Margherita Pizza", price: 300 },
+    { id: 4, name: "Cold Coffee", price: 140 },
+    { id: 5, name: "Masala Dosa", price: 180 },
+    { id: 6, name: "Mushroom Pasta", price: 280 },
+    { id: 7, name: "Lemon Soda", price: 90 },
+    { id: 8, name: "Brownie Sundae", price: 170 },
+  ];
+}
+
+function buildDemoState() {
+  const users = buildUsers();
+  const waiters = users.filter((u) => u.role === "waiter");
+  const tables = buildTables();
+  const menuItems = buildMenuItems();
+  const ratings = [];
+  const tips = [];
+  const orders = [];
+
+  const occupiedTables = tables.filter((t) => t.status === "Occupied");
+  occupiedTables.forEach((table, i) => {
+    table.assignedWaiterId = waiters[i % waiters.length].id;
+  });
+
+  const statusPool = ["Pending", "Preparing", "Ready", "Served", "Paid", "Paid", "Paid"];
+  const orderCount = randInt(9, 14);
+
+  for (let id = 1; id <= orderCount; id += 1) {
+    const table = randomPick(tables.filter((t) => t.status !== "Reserved"));
+    const waiterId = table.assignedWaiterId || randomPick(waiters).id;
+    const itemCount = randInt(1, 3);
+    const items = [];
+
+    for (let j = 0; j < itemCount; j += 1) {
+      const menu = randomPick(menuItems);
+      const qty = randInt(1, 2);
+      items.push({ itemId: menu.id, qty, unitPrice: menu.price });
+    }
+
+    const subtotal = items.reduce((sum, item) => sum + item.qty * item.unitPrice, 0);
+    const gst = +(subtotal * 0.05).toFixed(2);
+    const total = +(subtotal + gst).toFixed(2);
+    const status = randomPick(statusPool);
+    const paid = status === "Paid";
+
+    orders.push({
+      id,
+      tableId: table.id,
+      waiterId,
+      customerName: randomPick(CUSTOMER_NAMES),
+      items,
+      status,
+      subtotal,
+      gst,
+      total,
+      paid,
+      createdAt: new Date(Date.now() - randInt(10, 320) * 60000).toISOString(),
+    });
+
+    if (paid && Math.random() > 0.15) {
+      const rating = randInt(3, 5);
+      const tipAmount = +(total * (rating / 5) * 0.1).toFixed(2);
+      ratings.push({
+        id: ratings.length + 1,
+        orderId: id,
+        waiterId,
+        rating,
+        comment: randomPick(FEEDBACK_POOL),
+        createdAt: new Date().toISOString(),
+      });
+      tips.push({
+        id: tips.length + 1,
+        orderId: id,
+        waiterId,
+        rating,
+        amount: tipAmount,
+        createdAt: new Date().toISOString(),
+      });
+    }
+  }
+
+  if (orders.some((o) => o.status === "Paid")) {
+    const paidTableIds = new Set(orders.filter((o) => o.status === "Paid").map((o) => o.tableId));
+    tables.forEach((table) => {
+      if (paidTableIds.has(table.id) && table.status === "Occupied") {
+        table.status = "Cleaning";
+        table.assignedWaiterId = null;
+      }
+    });
+  }
+
+  return { users, tables, menuItems, orders, ratings, tips };
+}
+
+function loadState() {
+  const raw = localStorage.getItem(STORE_KEY);
+  if (!raw) return buildDemoState();
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return buildDemoState();
+  }
+}
+
+function saveState() {
+  localStorage.setItem(STORE_KEY, JSON.stringify(state));
+}
+
+function populateUserSelect() {
+  el.userSelect.innerHTML = state.users
+    .map((u) => `<option value="${u.id}">${u.name} (${u.role})</option>`)
+    .join("");
+}
+
+function bindEvents() {
+  el.loginBtn.addEventListener("click", () => {
+    const selected = Number(el.userSelect.value);
+    currentUser = state.users.find((u) => u.id === selected) || null;
+    render();
+  });
+
+  el.logoutBtn.addEventListener("click", () => {
+    currentUser = null;
+    render();
+  });
+
+  el.tabs.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      activeTab = btn.dataset.tab;
+      renderTabs();
+    });
+  });
+
+  document.addEventListener("click", onActionClick);
+  document.addEventListener("change", onChangeAction);
+}
+
+function render() {
+  const loggedIn = Boolean(currentUser);
+  el.authView.classList.toggle("hidden", loggedIn);
+  el.appView.classList.toggle("hidden", !loggedIn);
+
+  if (!loggedIn) {
+    el.userInfo.textContent = "";
+    return;
+  }
+
+  el.userInfo.textContent = `${currentUser.name} (${currentUser.role})`;
+  renderTabs();
+  renderTablesTab();
+  renderOrdersTab();
+  renderKitchenTab();
+  renderBillingTab();
+  renderAnalyticsTab();
+}
+
+function renderTabs() {
+  const waiterRestricted = ["analytics"];
+  el.tabs.forEach((btn) => {
+    const tabName = btn.dataset.tab;
+    if (!tabName) return;
+    const hidden = currentUser.role === "waiter" && waiterRestricted.includes(tabName);
+    btn.classList.toggle("hidden", hidden);
+    btn.classList.toggle("active", tabName === activeTab);
+  });
+
+  if (currentUser.role === "waiter" && activeTab === "analytics") activeTab = "tables";
+
+  Object.entries(el.panels).forEach(([name, panel]) => {
+    panel.classList.toggle("hidden", name !== activeTab);
+  });
+}
+
+function getWaiters() {
+  return state.users.filter((u) => u.role === "waiter");
+}
+
+function activeTableCount(waiterId) {
+  return state.tables.filter((t) => t.assignedWaiterId === waiterId && t.status === "Occupied").length;
+}
+
+function assignWaiter() {
+  const waiters = getWaiters();
+  if (!waiters.length) return null;
+
+  const ratingsByWaiter = waiterAverageRatings();
+  const sorted = waiters.sort((a, b) => {
+    const aLoad = activeTableCount(a.id);
+    const bLoad = activeTableCount(b.id);
+    if (aLoad !== bLoad) return aLoad - bLoad;
+
+    const aRating = ratingsByWaiter[a.id] || 0;
+    const bRating = ratingsByWaiter[b.id] || 0;
+    return bRating - aRating;
+  });
+
+  return sorted[0].id;
+}
+
+function nextOrderId() {
+  return state.orders.length ? Math.max(...state.orders.map((o) => o.id)) + 1 : 1;
+}
+
+function onActionClick(event) {
+  const target = event.target;
+  const action = target.dataset.action;
+  if (!action) return;
+
+  if (action === "occupy-table") occupyTable(Number(target.dataset.tableId));
+  if (action === "free-table") freeTable(Number(target.dataset.tableId));
+  if (action === "create-order") createOrder(Number(target.dataset.tableId));
+  if (action === "advance-order") advanceOrder(Number(target.dataset.orderId));
+  if (action === "pay-order") payOrder(Number(target.dataset.orderId));
+  if (action === "submit-rating") submitRating(Number(target.dataset.orderId));
+
+  if (action === "shuffle-data") {
+    state = buildDemoState();
+    saveState();
+    render();
+  }
+
+  if (action === "reset-data") {
+    if (!confirm("Reset to a fresh random demo state?")) return;
+    state = buildDemoState();
+    saveState();
+    render();
+  }
+}
+
+function onChangeAction(event) {
+  const target = event.target;
+  const role = target.dataset.role;
+  if (role !== "table-status") return;
+
+  const tableId = Number(target.dataset.tableId);
+  const table = state.tables.find((t) => t.id === tableId);
+  if (!table) return;
+
+  table.status = target.value;
+  if (table.status !== "Occupied") table.assignedWaiterId = null;
+  if (table.status === "Occupied" && !table.assignedWaiterId) table.assignedWaiterId = assignWaiter();
+  saveState();
+  render();
+}
+
+function occupyTable(tableId) {
+  const table = state.tables.find((t) => t.id === tableId);
+  if (!table) return;
+
+  table.status = "Occupied";
+  if (!table.assignedWaiterId) table.assignedWaiterId = assignWaiter();
+  saveState();
+  render();
+}
+
+function freeTable(tableId) {
+  const table = state.tables.find((t) => t.id === tableId);
+  if (!table) return;
+  table.status = "Cleaning";
+  table.assignedWaiterId = null;
+  saveState();
+  render();
+}
+
+function createOrder(tableId) {
+  const table = state.tables.find((t) => t.id === tableId);
+  if (!table) return;
+
+  if (table.status !== "Occupied") {
+    alert("Table must be occupied before creating an order.");
+    return;
+  }
+
+  if (!table.assignedWaiterId) table.assignedWaiterId = assignWaiter();
+
+  const item = randomPick(state.menuItems);
+  const qty = randInt(1, 3);
+  const subtotal = item.price * qty;
+  const gst = +(subtotal * 0.05).toFixed(2);
+  const total = +(subtotal + gst).toFixed(2);
+
+  state.orders.push({
+    id: nextOrderId(),
+    tableId: table.id,
+    waiterId: table.assignedWaiterId,
+    customerName: randomPick(CUSTOMER_NAMES),
+    items: [{ itemId: item.id, qty, unitPrice: item.price }],
+    status: "Pending",
+    subtotal,
+    gst,
+    total,
+    paid: false,
+    createdAt: new Date().toISOString(),
+  });
+
+  saveState();
+  render();
+}
+
+function advanceOrder(orderId) {
+  const order = state.orders.find((o) => o.id === orderId);
+  if (!order || order.paid) return;
+
+  const flow = ["Pending", "Preparing", "Ready", "Served"];
+  const idx = flow.indexOf(order.status);
+  if (idx >= 0 && idx < flow.length - 1) {
+    order.status = flow[idx + 1];
+  }
+
+  saveState();
+  render();
+}
+
+function payOrder(orderId) {
+  const order = state.orders.find((o) => o.id === orderId);
+  if (!order) return;
+  if (order.status !== "Served") {
+    alert("Only served orders can be paid.");
+    return;
+  }
+
+  order.paid = true;
+  order.status = "Paid";
+
+  const table = state.tables.find((t) => t.id === order.tableId);
+  if (table) {
+    table.status = "Cleaning";
+    table.assignedWaiterId = null;
+  }
+
+  saveState();
+  render();
+}
+
+function submitRating(orderId) {
+  const ratingInput = document.getElementById(`rating-${orderId}`);
+  const feedbackInput = document.getElementById(`feedback-${orderId}`);
+  const rating = Number(ratingInput?.value || 0);
+  const comment = (feedbackInput?.value || "").trim();
+
+  if (rating < 1 || rating > 5) {
+    alert("Please provide a rating from 1 to 5.");
+    return;
+  }
+
+  if (state.ratings.some((r) => r.orderId === orderId)) {
+    alert("Rating already submitted for this order.");
+    return;
+  }
+
+  const order = state.orders.find((o) => o.id === orderId);
+  if (!order) return;
+
+  const tipAmount = +(order.total * (rating / 5) * 0.1).toFixed(2);
+
+  state.ratings.push({
+    id: state.ratings.length + 1,
+    orderId,
+    waiterId: order.waiterId,
+    rating,
+    comment,
+    createdAt: new Date().toISOString(),
+  });
+
+  state.tips.push({
+    id: state.tips.length + 1,
+    orderId,
+    waiterId: order.waiterId,
+    rating,
+    amount: tipAmount,
+    createdAt: new Date().toISOString(),
+  });
+
+  saveState();
+  render();
+}
+
+function waiterAverageRatings() {
+  const map = {};
+  getWaiters().forEach((w) => {
+    const scores = state.ratings.filter((r) => r.waiterId === w.id).map((r) => r.rating);
+    map[w.id] = scores.length ? +(scores.reduce((a, b) => a + b, 0) / scores.length).toFixed(2) : 0;
+  });
+  return map;
+}
+
+function waiterTipWallet() {
+  const map = {};
+  getWaiters().forEach((w) => {
+    map[w.id] = +state.tips
+      .filter((t) => t.waiterId === w.id)
+      .reduce((sum, t) => sum + t.amount, 0)
+      .toFixed(2);
+  });
+  return map;
+}
+
+function formatMoney(val) {
+  return `Rs ${val.toFixed(2)}`;
+}
+
+function waiterName(id) {
+  return state.users.find((u) => u.id === id)?.name || "Unassigned";
+}
+
+function renderTablesTab() {
+  const canManage = currentUser.role === "admin";
+  const visibleTables =
+    currentUser.role === "admin"
+      ? state.tables
+      : state.tables.filter((t) => t.assignedWaiterId === currentUser.id || t.status === "Available");
+
+  el.panels.tables.innerHTML = `
+    <h2>Table Management</h2>
+    <p class="note">Live status with auto waiter allocation.</p>
+    <div class="grid">
+      ${visibleTables
+        .map(
+          (t) => `
+        <article class="tile">
+          <h3>Table ${t.number}</h3>
+          <div>Capacity: ${t.capacity}</div>
+          <div>Waiter: ${waiterName(t.assignedWaiterId)}</div>
+          <span class="status ${t.status}">${t.status}</span>
+          <div class="row">
+            ${
+              canManage
+                ? `<button data-action="occupy-table" data-table-id="${t.id}" class="ok">Occupy</button>
+                   <button data-action="free-table" data-table-id="${t.id}" class="secondary">Set Cleaning</button>
+                   <button data-action="create-order" data-table-id="${t.id}">Add Order</button>`
+                : `<button data-action="create-order" data-table-id="${t.id}">Add Order</button>`
+            }
+          </div>
+          ${
+            canManage
+              ? `<label>
+                   Status
+                   <select data-role="table-status" data-table-id="${t.id}">
+                     ${["Available", "Occupied", "Reserved", "Cleaning"]
+                       .map((s) => `<option ${s === t.status ? "selected" : ""}>${s}</option>`)
+                       .join("")}
+                   </select>
+                 </label>`
+              : ""
+          }
+        </article>
+      `
+        )
+        .join("")}
+    </div>
+  `;
+}
+
+function renderOrdersTab() {
+  const orders =
+    currentUser.role === "admin"
+      ? state.orders
+      : state.orders.filter((o) => o.waiterId === currentUser.id);
+
+  el.panels.orders.innerHTML = `
+    <h2>Orders</h2>
+    <table class="table">
+      <thead>
+        <tr>
+          <th>ID</th>
+          <th>Customer</th>
+          <th>Table</th>
+          <th>Waiter</th>
+          <th>Amount</th>
+          <th>Status</th>
+          <th>Action</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${orders
+          .map(
+            (o) => `
+          <tr>
+            <td>#${o.id}</td>
+            <td>${o.customerName || "Walk-in"}</td>
+            <td>${o.tableId}</td>
+            <td>${waiterName(o.waiterId)}</td>
+            <td>${formatMoney(o.total)}</td>
+            <td><span class="status ${o.status}">${o.status}</span></td>
+            <td>
+              ${
+                !o.paid && o.status !== "Served"
+                  ? `<button data-action="advance-order" data-order-id="${o.id}">Advance</button>`
+                  : ""
+              }
+            </td>
+          </tr>
+        `
+          )
+          .join("")}
+      </tbody>
+    </table>
+  `;
+}
+
+function renderKitchenTab() {
+  const kitchenOrders = state.orders.filter((o) => !["Paid"].includes(o.status));
+
+  el.panels.kitchen.innerHTML = `
+    <h2>Kitchen Dashboard</h2>
+    <p class="note">Prep queue for all active orders.</p>
+    <div class="grid">
+      ${kitchenOrders
+        .map((o) => {
+          const itemSummary = o.items
+            .map((it) => {
+              const menu = state.menuItems.find((m) => m.id === it.itemId);
+              return `${menu?.name || "Item"} x ${it.qty}`;
+            })
+            .join(", ");
+          return `
+          <article class="tile">
+            <h3>Order #${o.id}</h3>
+            <div>Customer: ${o.customerName || "Walk-in"}</div>
+            <div>Table ${o.tableId}</div>
+            <div>Items: ${itemSummary}</div>
+            <div>Waiter: ${waiterName(o.waiterId)}</div>
+            <span class="status ${o.status}">${o.status}</span>
+            <div class="row">
+              ${
+                o.status !== "Served"
+                  ? `<button data-action="advance-order" data-order-id="${o.id}">Move Next</button>`
+                  : `<button data-action="pay-order" data-order-id="${o.id}" class="ok">Mark Paid</button>`
+              }
+            </div>
+          </article>
+        `;
+        })
+        .join("")}
+    </div>
+  `;
+}
+
+function renderBillingTab() {
+  const billOrders = state.orders.filter((o) => o.status === "Paid");
+
+  el.panels.billing.innerHTML = `
+    <h2>Billing + Customer Rating</h2>
+    <p class="note">Tip formula: Bill × (Rating/5) × 10%.</p>
+    <div class="grid">
+      ${billOrders
+        .map((o) => {
+          const existing = state.ratings.find((r) => r.orderId === o.id);
+          const tip = state.tips.find((t) => t.orderId === o.id);
+          return `
+          <article class="tile">
+            <h3>Order #${o.id}</h3>
+            <div>Customer: ${o.customerName || "Walk-in"}</div>
+            <div>Table ${o.tableId}</div>
+            <div>Waiter: ${waiterName(o.waiterId)}</div>
+            <div>Total: ${formatMoney(o.total)}</div>
+            ${
+              existing
+                ? `<div class="note">Rated: ${existing.rating}/5</div>
+                   <div class="note">Tip: ${formatMoney(tip?.amount || 0)}</div>
+                   <div class="note">Feedback: ${existing.comment || "-"}</div>`
+                : `<div class="row">
+                     <label>
+                       Rating (1-5)
+                       <input id="rating-${o.id}" type="number" min="1" max="5" value="5" />
+                     </label>
+                   </div>
+                   <label>
+                     Feedback
+                     <textarea id="feedback-${o.id}" placeholder="Service feedback"></textarea>
+                   </label>
+                   <div class="row">
+                     <button data-action="submit-rating" data-order-id="${o.id}" class="ok">Submit Rating</button>
+                   </div>`
+            }
+          </article>
+        `;
+        })
+        .join("")}
+    </div>
+  `;
+}
+
+function renderAnalyticsTab() {
+  if (currentUser.role !== "admin") {
+    el.panels.analytics.innerHTML = "<h2>Analytics</h2><p>Admin only.</p>";
+    return;
+  }
+
+  const ratings = waiterAverageRatings();
+  const tips = waiterTipWallet();
+  const totalSales = state.orders.filter((o) => o.paid).reduce((sum, o) => sum + o.total, 0);
+  const servedOrders = state.orders.filter((o) => o.paid).length;
+  const activeOrders = state.orders.filter((o) => !o.paid).length;
+
+  el.panels.analytics.innerHTML = `
+    <h2>Admin Analytics</h2>
+    <div class="grid">
+      <article class="tile"><div class="kpi">${formatMoney(totalSales)}<small>Total Sales</small></div></article>
+      <article class="tile"><div class="kpi">${servedOrders}<small>Paid Orders</small></div></article>
+      <article class="tile"><div class="kpi">${activeOrders}<small>Active Orders</small></div></article>
+      <article class="tile"><div class="kpi">${state.tables.filter((t) => t.status === "Occupied").length}<small>Active Tables</small></div></article>
+    </div>
+
+    <h3 style="margin-top:1rem">Waiter Performance</h3>
+    <table class="table">
+      <thead>
+        <tr>
+          <th>Waiter</th>
+          <th>Avg Rating</th>
+          <th>Tip Wallet</th>
+          <th>Active Tables</th>
+          <th>Total Orders</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${getWaiters()
+          .map((w) => {
+            const waiterOrders = state.orders.filter((o) => o.waiterId === w.id).length;
+            return `
+            <tr>
+              <td>${w.name}</td>
+              <td>${ratings[w.id] || 0}</td>
+              <td>${formatMoney(tips[w.id] || 0)}</td>
+              <td>${activeTableCount(w.id)}</td>
+              <td>${waiterOrders}</td>
+            </tr>
+          `;
+          })
+          .join("")}
+      </tbody>
+    </table>
+
+    <div class="row" style="margin-top:0.9rem">
+      <button data-action="shuffle-data" class="warn">Shuffle Sample Data</button>
+      <button data-action="reset-data" class="danger">Reset Demo Data</button>
+    </div>
+  `;
+}
